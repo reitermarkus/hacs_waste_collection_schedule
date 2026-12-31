@@ -2858,6 +2858,62 @@ class TestRiSKommunalComponents:
         assert calls["n"] == 2
         assert [t for _, t in rows] == ["Restmüll", "Bioabfall"]
 
+    def test_retriever_resolves_text_address_to_typids(self):
+        from waste_collection_schedule.service import RiSKommunalAT as R
+
+        calls = []
+        outer = self
+        selection_page = (
+            '<select name="ctl00$boxmuellkalenderstrassedd">'
+            '<option value="42">Dorf</option></select>'
+            "<script>var strassenArr = "
+            "[[42, [[101, '1', '301'], [102, '2', '302']]]];</script>"
+        )
+
+        class FakeSession:
+            def get(self, url, params=None, headers=None, timeout=None):
+                if params is None:
+                    return outer._response(selection_page)
+                calls.append(dict(params))
+                return outer._response(outer._EMPTY)
+
+        source = MagicMock()
+        source.params = {"strasse": "Dorf", "hausnummer": "2"}
+        retriever = R.RiSKommunalRetriever(
+            base_url="https://example.at",
+            query_params={"typids": "waste-types"},
+            strasse_param="strasse",
+            hausnummer_param="hausnummer",
+            max_pages=2,
+        )
+        with patch.object(R.requests, "Session", return_value=FakeSession()):
+            list(retriever(source))
+
+        assert calls == [
+            {"typids": "301", "page": 0},
+            {"typids": "301", "page": 1},
+        ]
+
+    def test_reithia_at_cleaner_strips_waste_suffixes(self):
+        from waste_collection_schedule.source import reithia_at
+
+        assert reithia_at._clean_type("Restmüll 14tägig") == "Restmüll"
+        assert reithia_at._clean_type("Restmüll + Reither Kogel") == "Restmüll"
+        assert (
+            reithia_at._clean_type("Problemstoffsammlung am Recyclinghof")
+            == "Problemstoffsammlung"
+        )
+
+    def test_reithia_at_maps_recycling_centre_problem_waste(self):
+        from waste_collection_schedule import waste_types as wt
+        from waste_collection_schedule.source import reithia_at
+
+        collection = reithia_at.Source.transform(
+            (datetime.date(2026, 1, 1), "Problemstoffsammlung am Recyclinghof")
+        )
+
+        assert collection.waste_type == wt.HAZARDOUS
+
     def test_parser_filters_by_zone_from_params(self):
         from waste_collection_schedule.service import RiSKommunalAT as R
 
